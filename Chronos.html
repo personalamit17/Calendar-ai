@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chronos</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Chronos" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex">
+  <!-- Stacking top-of-screen alerts (stays visible across Calendar & Tasks) -->
+  <div id="alert-stack" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,34rem)] flex flex-col gap-2 pointer-events-none"></div>
+
+  <aside id="sidebar" class="w-64 bg-slate-900 border-r border-slate-800 p-4 flex flex-col justify-between shrink-0">
+    <div class="space-y-4">
+      <div>
+        <h1 class="text-lg font-semibold">Chronos</h1>
+        <p class="text-xs text-slate-400">Local browser calendar</p>
+      </div>
+      <nav class="space-y-1 text-sm">
+        <button id="nav-calendar" class="w-full text-left px-3 py-2 rounded-lg bg-slate-800 text-white font-medium">Calendar</button>
+        <button id="nav-tasks" class="w-full text-left px-3 py-2 rounded-lg text-slate-400 hover:bg-slate-800/60 font-medium">Tasks</button>
+      </nav>
+    </div>
+    <div id="sidebar-footer" class="space-y-2">
+      <div id="notif-status" class="text-[11px] text-slate-400">Alerts: checking...</div>
+      <div id="toast" class="text-xs text-emerald-400 min-h-[1rem]"></div>
+    </div>
+  </aside>
+
+  <main class="flex-1 p-6 max-w-5xl space-y-6 overflow-y-auto">
+    <!-- Top bar: Quick Add -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 id="view-heading" class="text-xl font-semibold">Calendar</h2>
+      <div class="flex gap-2">
+        <input id="quick-input" type="text" placeholder='Try "Remind me to call Sam in 2 minutes"'
+          class="w-72 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm focus:outline-none focus:border-sky-500" />
+        <button id="quick-add" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-sm font-medium">Add</button>
+      </div>
+    </div>
+
+    <!-- Add Event / Reminder Form -->
+    <form id="item-form" class="grid grid-cols-1 sm:grid-cols-6 gap-3 bg-slate-900 p-4 rounded-xl border border-slate-800">
+      <div class="sm:col-span-6 flex gap-4 text-sm">
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input id="modal-type-event" type="radio" name="itemType" value="event" checked />
+          <span class="text-sky-400 font-medium">Event</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input id="modal-type-reminder" type="radio" name="itemType" value="reminder" />
+          <span class="text-amber-400 font-medium">Reminder</span>
+        </label>
+      </div>
+      <input id="item-title" type="text" required placeholder="Title"
+        class="sm:col-span-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm" />
+      <input id="item-date" type="date" required
+        class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm" />
+      <input id="item-time" type="time"
+        class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm" />
+      <input id="item-notes" type="text" placeholder="Notes (optional)"
+        class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm" />
+      <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">
+        Save Item
+      </button>
+    </form>
+
+    <!-- CALENDAR VIEW -->
+    <section id="view-calendar" class="space-y-4">
+      <div class="flex items-center justify-between">
+        <button id="cal-prev" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-sm">← Prev</button>
+        <h3 id="cal-month-label" class="text-lg font-semibold"></h3>
+        <button id="cal-next" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-sm">Next →</button>
+      </div>
+      <div class="grid grid-cols-7 gap-2 text-center text-xs text-slate-400 font-medium">
+        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+      </div>
+      <div id="cal-grid" class="grid grid-cols-7 gap-2"></div>
+
+      <!-- Selected Day Details -->
+      <div id="day-details" class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h4 id="day-details-title" class="text-sm font-semibold text-slate-200">Select a day</h4>
+        <ul id="day-details-list" class="space-y-2 text-sm"></ul>
+      </div>
+    </section>
+
+    <!-- TASKS VIEW (Events & Reminders shown separately) -->
+    <section id="view-tasks" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h3 class="text-base font-semibold text-sky-400">Events</h3>
+        <ul id="tasks-events-list" class="space-y-2"></ul>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h3 class="text-base font-semibold text-amber-400">Reminders</h3>
+        <ul id="tasks-reminders-list" class="space-y-2"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const pad = n => String(n).padStart(2, '0');
+    const todayKey = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    };
+
+    window.state = {
+      items: [],
+      view: 'calendar',
+      calYear: new Date().getFullYear(),
+      calMonth: new Date().getMonth(),
+      selectedDate: todayKey()
+    };
+
+    window.showToast = function (msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.textContent = ''; }, 3500);
+    };
+
+    window.showInPageAlert = function (title, detail) {
+      const stack = document.getElementById('alert-stack');
+      if (!stack) return;
+      const box = document.createElement('div');
+      box.className = 'pointer-events-auto bg-slate-900 border-2 border-amber-400 text-amber-50 rounded-xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3';
+
+      const text = document.createElement('div');
+      text.className = 'text-sm font-medium';
+      text.textContent = `Reminder: ${title}${detail ? ' — ' + detail : ''}`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'text-xs px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-semibold hover:bg-amber-400 shrink-0';
+      btn.textContent = 'OK';
+      btn.onclick = () => box.remove();
+
+      box.append(text, btn);
+      stack.prepend(box);
+    };
+
+    window.formatDisplayTime = function (timeStr) {
+      if (!timeStr) return 'All day';
+      const [h, m] = timeStr.split(':').map(Number);
+      if (Number.isNaN(h)) return timeStr;
+      const suffix = h >= 12 ? 'PM' : 'AM';
+      const hour12 = h % 12 || 12;
+      return `${hour12}:${String(m || 0).padStart(2, '0')} ${suffix}`;
+    };
+
+    function switchView(view) {
+      state.view = view;
+      document.getElementById('view-calendar').classList.toggle('hidden', view !== 'calendar');
+      document.getElementById('view-tasks').classList.toggle('hidden', view !== 'tasks');
+      document.getElementById('view-heading').textContent = view === 'calendar' ? 'Calendar' : 'Tasks';
+
+      const calBtn = document.getElementById('nav-calendar');
+      const taskBtn = document.getElementById('nav-tasks');
+      if (view === 'calendar') {
+        calBtn.className = 'w-full text-left px-3 py-2 rounded-lg bg-slate-800 text-white font-medium';
+        taskBtn.className = 'w-full text-left px-3 py-2 rounded-lg text-slate-400 hover:bg-slate-800/60 font-medium';
+      } else {
+        taskBtn.className = 'w-full text-left px-3 py-2 rounded-lg bg-slate-800 text-white font-medium';
+        calBtn.className = 'w-full text-left px-3 py-2 rounded-lg text-slate-400 hover:bg-slate-800/60 font-medium';
+      }
+    }
+
+    document.getElementById('nav-calendar').onclick = () => switchView('calendar');
+    document.getElementById('nav-tasks').onclick = () => switchView('tasks');
+
+    document.getElementById('cal-prev').onclick = () => {
+      state.calMonth--;
+      if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; }
+      renderCalendar();
+    };
+    document.getElementById('cal-next').onclick = () => {
+      state.calMonth++;
+      if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; }
+      renderCalendar();
+    };
+
+    function itemRowHTML(item) {
+      const badge = item.type === 'event'
+        ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-900/70 text-sky-300">Event</span>'
+        : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-900/70 text-amber-300">Reminder</span>';
+      return `
+        <li class="flex items-start justify-between gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5">
+          <label class="flex items-start gap-2.5 cursor-pointer">
+            <input type="checkbox" data-id="${item.id}" ${item.completed ? 'checked' : ''} class="toggle-done mt-1" />
+            <div class="${item.completed ? 'line-through text-slate-500' : ''}">
+              <div class="font-medium flex items-center gap-2">${item.title} ${badge}</div>
+              <div class="text-xs text-slate-400">${item.date} · ${formatDisplayTime(item.time)}</div>
+              ${item.notes ? `<div class="text-xs text-slate-300 mt-1">${item.notes}</div>` : ''}
+            </div>
+          </label>
+          <button data-id="${item.id}" class="delete-item text-xs text-rose-400 hover:text-rose-300 shrink-0">Delete</button>
+        </li>`;
+    }
+
+    function bindListActions(container) {
+      container.querySelectorAll('.toggle-done').forEach(box => {
+        box.onchange = () => {
+          const found = state.items.find(x => x.id === box.dataset.id);
+          if (found) { found.completed = box.checked; renderAll(); }
+        };
+      });
+      container.querySelectorAll('.delete-item').forEach(btn => {
+        btn.onclick = () => {
+          state.items = state.items.filter(x => x.id !== btn.dataset.id);
+          renderAll();
+        };
+      });
+    }
+
+    function renderCalendar() {
+      const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      document.getElementById('cal-month-label').textContent = `${monthNames[state.calMonth]} ${state.calYear}`;
+
+      const firstDay = new Date(state.calYear, state.calMonth, 1).getDay();
+      const daysInMonth = new Date(state.calYear, state.calMonth + 1, 0).getDate();
+      const grid = document.getElementById('cal-grid');
+      const today = todayKey();
+      let html = '';
+
+      for (let i = 0; i < firstDay; i++) {
+        html += `<div class="h-24 rounded-lg bg-slate-900/30 border border-slate-900"></div>`;
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const key = `${state.calYear}-${pad(state.calMonth + 1)}-${pad(d)}`;
+        const dayItems = state.items.filter(x => x.date === key);
+        const isSelected = state.selectedDate === key;
+        const isToday = key === today;
+        const border = isSelected
+          ? 'border-sky-500 bg-slate-800/80'
+          : isToday ? 'border-emerald-500/70 bg-slate-900' : 'border-slate-800 bg-slate-900 hover:bg-slate-800/60';
+
+        const chips = dayItems.slice(0, 2).map(x => {
+          const color = x.type === 'event' ? 'bg-sky-900/80 text-sky-200' : 'bg-amber-900/80 text-amber-200';
+          return `<div class="text-[10px] truncate px-1 rounded ${color}">${x.title}</div>`;
+        }).join('') + (dayItems.length > 2 ? `<div class="text-[10px] text-slate-400">+${dayItems.length - 2} more</div>` : '');
+
+        html += `
+          <button type="button" data-date="${key}" class="cal-day h-24 p-1.5 rounded-lg border text-left flex flex-col gap-1 transition ${border}">
+            <span class="text-xs font-semibold ${isToday ? 'text-emerald-400' : 'text-slate-300'}">${d}</span>
+            <div class="space-y-0.5 overflow-hidden w-full">${chips}</div>
+          </button>`;
+      }
+      grid.innerHTML = html;
+
+      grid.querySelectorAll('.cal-day').forEach(btn => {
+        btn.onclick = () => {
+          state.selectedDate = btn.dataset.date;
+          renderCalendar();
+          renderDayDetails();
+        };
+      });
+    }
+
+    function renderDayDetails() {
+      const titleEl = document.getElementById('day-details-title');
+      const listEl = document.getElementById('day-details-list');
+      const dayItems = state.items
+        .filter(x => x.date === state.selectedDate)
+        .sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
+      titleEl.textContent = `Schedule for ${state.selectedDate}`;
+      listEl.innerHTML = dayItems.length
+        ? dayItems.map(itemRowHTML).join('')
+        : '<li class="text-slate-500 text-sm">Nothing scheduled for this day.</li>';
+      bindListActions(listEl);
+    }
+
+    function renderTasks() {
+      const events = state.items
+        .filter(x => x.type === 'event')
+        .sort((a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')));
+      const reminders = state.items
+        .filter(x => x.type !== 'event')
+        .sort((a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')));
+
+      const evList = document.getElementById('tasks-events-list');
+      const remList = document.getElementById('tasks-reminders-list');
+      evList.innerHTML = events.length ? events.map(itemRowHTML).join('') : '<li class="text-sm text-slate-500">No events yet.</li>';
+      remList.innerHTML = reminders.length ? reminders.map(itemRowHTML).join('') : '<li class="text-sm text-slate-500">No reminders yet.</li>';
+      bindListActions(evList);
+      bindListActions(remList);
+    }
+
+    window.renderAll = function () {
+      renderCalendar();
+      renderDayDetails();
+      renderTasks();
+    };
+
+    document.getElementById('item-form').onsubmit = (e) => {
+      e.preventDefault();
+      const title = document.getElementById('item-title').value.trim();
+      const date = document.getElementById('item-date').value;
+      const time = document.getElementById('item-time').value;
+      const notes = document.getElementById('item-notes').value.trim();
+      if (!title || !date) return;
+      state.items.push({
+        id: String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6),
+        type: document.getElementById('modal-type-reminder').checked ? 'reminder' : 'event',
+        title, date, time, notes, completed: false
+      });
+      state.selectedDate = date;
+      e.target.reset();
+      document.getElementById('item-date').value = todayKey();
+      renderAll();
+    };
+
+    document.getElementById('quick-add').onclick = async () => {
+      const input = document.getElementById('quick-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const res = await window.callGeminiAssistant(text);
+      if (res?.action === 'create' && res.item) {
+        state.items.push({
+          id: String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6),
+          completed: false,
+          ...res.item
+        });
+        state.selectedDate = res.item.date;
+        renderAll();
+      }
+      showToast(res?.reply || 'Done.');
+      input.value = '';
+    };
+
+    document.getElementById('item-date').value = todayKey();
+    renderAll();
+  </script>
+  <script src="chronos-local.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
