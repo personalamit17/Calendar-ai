@@ -1,4 +1,4 @@
-// Chronos Local-Only Engine + Settings Control Center (100% free, no API key required)
+// Chronos Local-Only Engine + Settings Control Center + Backup + Upcoming (100% free, no API key required)
 (() => {
 const DAYS = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
 const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
@@ -90,7 +90,7 @@ function understand(input, items, now = new Date()) {
 }
 
 function formatTimePref(timeStr) {
-  if (!timeStr) return 'Today';
+  if (!timeStr) return 'All day';
   if (settings.clock24h) return timeStr;
   if (typeof window.formatDisplayTime === 'function') return window.formatDisplayTime(timeStr);
   const [h, m] = timeStr.split(':').map(Number);
@@ -281,7 +281,94 @@ function triggerNotification(title, subtitle, item = null, force = false) {
   }
 }
 
-// --- Settings Control Center Modal ---
+// --- Smart Upcoming Reminders (Next 3) ---
+function formatRelative(msDiff) {
+  const mins = Math.round(msDiff / 60000);
+  if (mins <= 0) return 'now';
+  if (mins < 60) return `in ${mins} min`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `in ${hrs} hr`;
+  const days = Math.round(hrs / 24);
+  return `in ${days} day${days === 1 ? '' : 's'}`;
+}
+
+function renderUpcomingBar() {
+  const calSection = document.getElementById('view-calendar');
+  if (!calSection) return;
+  let bar = document.getElementById('chronos-upcoming-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'chronos-upcoming-bar';
+    bar.className = 'bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-col gap-2';
+    calSection.prepend(bar);
+  }
+  const nowMs = Date.now();
+  const upcoming = state.items
+    .filter(i => !i.completed)
+    .map(i => ({ ...i, dueMs: new Date(`${i.date}T${i.time || '09:00'}`).getTime() }))
+    .filter(i => !Number.isNaN(i.dueMs) && i.dueMs >= nowMs - 60000)
+    .sort((a, b) => a.dueMs - b.dueMs)
+    .slice(0, 3);
+
+  if (!upcoming.length) {
+    bar.innerHTML = `<div class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Upcoming</div><div class="text-xs text-slate-500">Nothing upcoming — you're all clear.</div>`;
+    return;
+  }
+
+  bar.innerHTML = `
+    <div class="text-xs font-semibold text-amber-400 uppercase tracking-wide">Next ${upcoming.length} Upcoming</div>
+    <div class="flex flex-col sm:flex-row gap-2">
+      ${upcoming.map(i => `
+        <div class="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 flex justify-between items-center gap-2 min-w-0">
+          <div class="min-w-0">
+            <div class="text-xs font-semibold text-slate-100 truncate">${i.title}</div>
+            <div class="text-[11px] text-slate-400">${i.date} · ${formatTimePref(i.time)}</div>
+          </div>
+          <span class="text-[11px] font-medium text-amber-300 shrink-0">${formatRelative(i.dueMs - nowMs)}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+// --- Settings Control Center Modal (with Export/Import Backup) ---
+function exportBackup() {
+  const payload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    items: state.items,
+    settings
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `chronos-backup-${dateKey(new Date())}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  if (typeof showToast === 'function') showToast('Backup downloaded!');
+}
+
+function importBackup(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result));
+      if (!Array.isArray(data.items)) throw new Error('Invalid backup');
+      state.items = data.items;
+      if (data.settings && typeof data.settings === 'object') {
+        settings = { ...DEFAULT_SETTINGS, ...data.settings };
+        saveSettings();
+      }
+      window.renderAll();
+      if (typeof showToast === 'function') showToast(`Restored ${data.items.length} item(s)!`);
+    } catch {
+      if (typeof showToast === 'function') showToast('Invalid backup file.');
+    }
+  };
+  reader.readAsText(file);
+}
+
 function openSettingsModal() {
   const existing = document.getElementById('chronos-settings-modal');
   if (existing) { existing.remove(); return; }
@@ -360,6 +447,17 @@ function openSettingsModal() {
       </label>
     </div>
 
+    <div style="border-top:1px solid #1e293b;padding-top:10px;display:flex;flex-direction:column;gap:8px;font-size:13px;">
+      <span style="font-weight:600;color:#cbd5e1;">Backup & Sync (100% Free)</span>
+      <div style="display:flex;gap:8px;">
+        <button id="cs-export" style="flex:1;background:#0284c7;color:#f8fafc;border:none;border-radius:8px;padding:8px;font-weight:600;cursor:pointer;">Export JSON</button>
+        <label style="flex:1;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:8px;font-weight:600;cursor:pointer;text-align:center;">
+          Import JSON
+          <input id="cs-import" type="file" accept=".json,application/json" style="display:none;" />
+        </label>
+      </div>
+    </div>
+
     <div style="display:flex;gap:8px;padding-top:6px;">
       <button id="cs-test" style="flex:1;background:#f59e0b;color:#1c1917;border:none;border-radius:10px;padding:10px;font-weight:700;cursor:pointer;">Test Notification</button>
     </div>
@@ -383,7 +481,13 @@ function openSettingsModal() {
   panel.querySelector('#cs-quiet').onchange = e => { settings.quietEnabled = e.target.checked; saveSettings(); };
   panel.querySelector('#cs-qstart').onchange = e => { settings.quietStart = e.target.value; saveSettings(); };
   panel.querySelector('#cs-qend').onchange = e => { settings.quietEnd = e.target.value; saveSettings(); };
-  panel.querySelector('#cs-24h').onchange = e => { settings.clock24h = e.target.checked; saveSettings(); };
+  panel.querySelector('#cs-24h').onchange = e => { settings.clock24h = e.target.checked; saveSettings(); renderUpcomingBar(); };
+  panel.querySelector('#cs-export').onclick = exportBackup;
+  panel.querySelector('#cs-import').onchange = e => {
+    const file = e.target.files?.[0];
+    if (file) importBackup(file);
+    overlay.remove();
+  };
   panel.querySelector('#cs-test').onclick = () => {
     triggerNotification('Chronos Test Alert', `Sound: ${settings.sound} (${settings.volume}%)`, null, true);
   };
@@ -392,7 +496,7 @@ function openSettingsModal() {
 // --- Hook into existing Chronos app ---
 state.items = read('chronos-items', []);
 const draw = window.renderAll;
-window.renderAll = () => { draw(); write('chronos-items', state.items); };
+window.renderAll = () => { draw(); write('chronos-items', state.items); renderUpcomingBar(); };
 window.callGeminiAssistant = async text => understand(text, state.items);
 window.showInPageAlert = (title, subtitle) => showChronosBanner(title, subtitle);
 
@@ -458,6 +562,7 @@ function check() {
 }
 
 setInterval(check, 2000);
+setInterval(renderUpcomingBar, 30000);
 window.addEventListener('load', check);
 window.renderAll();
 })();
